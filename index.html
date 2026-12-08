@@ -424,6 +424,34 @@
         return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
     }
 
+    // Mesma pessoa: nomes iguais, ou um é o começo do outro (o sistema às vezes corta o sobrenome).
+    // Ex.: "EMILY VITORIA BORBA" e "EMILY VITORIA BORBA DOS REIS"
+    function samePerson(a, b) {
+        const [curto, longo] = [normName(a), normName(b)].sort((x, y) => x.length - y.length);
+        if (curto === longo) return true;
+        const palavras = curto.split(' ').filter(p => !['DA', 'DE', 'DO', 'DAS', 'DOS', 'E'].includes(p));
+        if (palavras.length < 2 || !longo.startsWith(curto)) return false;
+        // corte no meio de uma palavra só é aceito em nomes bem compridos
+        return longo[curto.length] === ' ' || curto.length >= 25;
+    }
+
+    // Procura em "lista" o nome completo de "name". Só aceita se houver um único candidato.
+    function fullNameOf(name, lista) {
+        const maiores = lista.filter(o => normName(o).length > normName(name).length && samePerson(name, o));
+        return maiores.length === 1 ? maiores[0] : null;
+    }
+
+    // Junta a linha "emp" dentro de "outro": fica o valor mais alto
+    function mergeEmp(emp, outro) {
+        if (emp.venda > outro.venda) {
+            ['venda', 'clientes', 'desconto', 'ticket'].forEach(c => outro[c] = emp[c]);
+        }
+        // preserva a meta e o status que foram ajustados à mão
+        if (outro.meta === NEW_EMP_META) outro.meta = emp.meta;
+        if (outro.status === 'Ativo') outro.status = emp.status;
+        data.splice(data.indexOf(emp), 1);
+    }
+
     function cleanTitle(t) {
         return String(t || "").replace(/^\s*METAS\s*-?\s*/i, "").trim();
     }
@@ -477,6 +505,14 @@
             data = normalizeList(val.funcionarios);
             storeMetaManual = val.metaLoja !== undefined ? parseMoney(val.metaLoja) : DEFAULT_META_LOJA;
             panelTitle = cleanTitle(val.titulo) || DEFAULT_TITLE;
+
+            // Correção da Emily duplicada (nome cortado pelo sistema)
+            const curta = data.find(e => normName(e.name) === 'EMILY VITORIA BORBA');
+            const completa = data.find(e => normName(e.name) === 'EMILY VITORIA BORBA DOS REIS');
+            if (curta && completa) {
+                mergeEmp(curta, completa);
+                saveToFirebase();
+            }
         } else {
             // Banco totalmente vazio (primeiro acesso): carrega os dados iniciais
             data = defaultData.map(normalizeEmp);
@@ -668,6 +704,9 @@
                             continue;
                         }
 
+                        // nome repetido igualzinho: fica a linha com a maior venda
+                        if (importedMap.has(key) && importedMap.get(key).venda >= cleanNumber(row[IMPORT_COLS.venda])) continue;
+
                         importedMap.set(key, {
                             displayName: nome.toUpperCase(),
                             venda: cleanNumber(row[IMPORT_COLS.venda]),
@@ -683,17 +722,54 @@
                     return;
                 }
 
-                // 1) Atualiza quem já existe (comparação ignorando acentos e espaços extras)
+                // Nome repetido dentro da própria planilha: fica a linha com a maior venda (não soma)
+                const repetidos = [];
+                Array.from(importedMap.keys()).sort((a, b) => a.length - b.length).forEach(key => {
+                    const full = fullNameOf(key, Array.from(importedMap.keys()));
+                    if (!full) return;
+                    const curto = importedMap.get(key);
+                    const longo = importedMap.get(full);
+                    const maior = curto.venda > longo.venda ? curto : longo;
+                    importedMap.set(full, { ...maior, displayName: longo.displayName });
+                    importedMap.delete(key);
+                    repetidos.push("• " + curto.displayName + " (" + formatMoney(curto.venda) + ")\n  " +
+                                   longo.displayName + " (" + formatMoney(longo.venda) + ")");
+                });
+
+                // Nome repetido que já está no painel: pede confirmação e junta em uma linha só
+                let mergedCount = 0;
+                data.slice().sort((a, b) => a.name.length - b.name.length).forEach(emp => {
+                    if (!data.includes(emp)) return;
+                    let outro = data.find(e => e !== emp && normName(e.name) === normName(emp.name));
+                    if (!outro) {
+                        const full = fullNameOf(emp.name, data.map(e => e.name));
+                        if (!full) return;
+                        outro = data.find(e => e.name === full);
+                    }
+                    if (!confirm("Nome repetido no painel:\n\n• " + emp.name + "\n• " + outro.name +
+                                 "\n\nÉ a mesma pessoa? OK para juntar em uma linha só.")) return;
+                    mergeEmp(emp, outro);
+                    mergedCount++;
+                });
+
+                // 1) Atualiza quem já existe (comparação ignorando acentos, espaços extras e nome cortado)
                 let updatedCount = 0;
                 const matchedKeys = new Set();
                 data.forEach(emp => {
-                    const key = normName(emp.name);
-                    if (importedMap.has(key)) {
+                    let key = normName(emp.name);
+                    if (!importedMap.has(key)) {
+                        const parecidos = Array.from(importedMap.keys()).filter(k =>
+                            samePerson(k, emp.name) && !data.some(e => normName(e.name) === k));
+                        // só casa se esse nome da planilha servir para uma única pessoa do painel
+                        if (parecidos.length === 1 && data.filter(e => samePerson(parecidos[0], e.name)).length === 1) key = parecidos[0];
+                    }
+                    if (importedMap.has(key) && !matchedKeys.has(key)) {
                         const imp = importedMap.get(key);
                         emp.venda = imp.venda;
                         emp.clientes = imp.clientes;
                         emp.desconto = imp.desconto;
                         emp.ticket = imp.ticket;
+                        if (imp.displayName.length > emp.name.length) emp.name = imp.displayName;
                         matchedKeys.add(key);
                         updatedCount++;
                     }
@@ -725,9 +801,11 @@
                     }
                 }
 
-                if (updatedCount + addedCount > 0) {
+                if (updatedCount + addedCount + mergedCount > 0) {
                     saveToFirebase();
-                    alert("Planilha importada!\nAtualizados: " + updatedCount + "\nAdicionados: " + addedCount);
+                    alert("Planilha importada!\nAtualizados: " + updatedCount + "\nAdicionados: " + addedCount +
+                          (mergedCount ? "\nRepetidos juntados: " + mergedCount : "") +
+                          (repetidos.length ? "\n\nAtenção, a planilha trouxe a mesma pessoa duas vezes (usei a maior venda, confira):\n" + repetidos.join("\n") : ""));
                 } else {
                     alert("Nenhum colaborador correspondente foi atualizado.");
                 }
