@@ -441,6 +441,17 @@
         return maiores.length === 1 ? maiores[0] : null;
     }
 
+    // Junta a linha "emp" dentro de "outro": fica o valor mais alto
+    function mergeEmp(emp, outro) {
+        if (emp.venda > outro.venda) {
+            ['venda', 'clientes', 'desconto', 'ticket'].forEach(c => outro[c] = emp[c]);
+        }
+        // preserva a meta e o status que foram ajustados à mão
+        if (outro.meta === NEW_EMP_META) outro.meta = emp.meta;
+        if (outro.status === 'Ativo') outro.status = emp.status;
+        data.splice(data.indexOf(emp), 1);
+    }
+
     function cleanTitle(t) {
         return String(t || "").replace(/^\s*METAS\s*-?\s*/i, "").trim();
     }
@@ -494,6 +505,14 @@
             data = normalizeList(val.funcionarios);
             storeMetaManual = val.metaLoja !== undefined ? parseMoney(val.metaLoja) : DEFAULT_META_LOJA;
             panelTitle = cleanTitle(val.titulo) || DEFAULT_TITLE;
+
+            // Correção da Emily duplicada (nome cortado pelo sistema)
+            const curta = data.find(e => normName(e.name) === 'EMILY VITORIA BORBA');
+            const completa = data.find(e => normName(e.name) === 'EMILY VITORIA BORBA DOS REIS');
+            if (curta && completa) {
+                mergeEmp(curta, completa);
+                saveToFirebase();
+            }
         } else {
             // Banco totalmente vazio (primeiro acesso): carrega os dados iniciais
             data = defaultData.map(normalizeEmp);
@@ -729,13 +748,7 @@
                     }
                     if (!confirm("Nome repetido no painel:\n\n• " + emp.name + "\n• " + outro.name +
                                  "\n\nÉ a mesma pessoa? OK para juntar em uma linha só.")) return;
-                    if (emp.venda > outro.venda) {
-                        ['venda', 'clientes', 'desconto', 'ticket'].forEach(c => outro[c] = emp[c]);
-                    }
-                    // preserva a meta e o status que foram ajustados à mão
-                    if (outro.meta === NEW_EMP_META) outro.meta = emp.meta;
-                    if (outro.status === 'Ativo') outro.status = emp.status;
-                    data.splice(data.indexOf(emp), 1);
+                    mergeEmp(emp, outro);
                     mergedCount++;
                 });
 
