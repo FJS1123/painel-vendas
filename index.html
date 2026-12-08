@@ -685,6 +685,9 @@
                             continue;
                         }
 
+                        // nome repetido igualzinho: fica a linha com a maior venda
+                        if (importedMap.has(key) && importedMap.get(key).venda >= cleanNumber(row[IMPORT_COLS.venda])) continue;
+
                         importedMap.set(key, {
                             displayName: nome.toUpperCase(),
                             venda: cleanNumber(row[IMPORT_COLS.venda]),
@@ -717,9 +720,13 @@
                 // Nome repetido que já está no painel: pede confirmação e junta em uma linha só
                 let mergedCount = 0;
                 data.slice().sort((a, b) => a.name.length - b.name.length).forEach(emp => {
-                    const full = fullNameOf(emp.name, data.map(e => e.name));
-                    if (!full) return;
-                    const outro = data.find(e => e.name === full);
+                    if (!data.includes(emp)) return;
+                    let outro = data.find(e => e !== emp && normName(e.name) === normName(emp.name));
+                    if (!outro) {
+                        const full = fullNameOf(emp.name, data.map(e => e.name));
+                        if (!full) return;
+                        outro = data.find(e => e.name === full);
+                    }
                     if (!confirm("Nome repetido no painel:\n\n• " + emp.name + "\n• " + outro.name +
                                  "\n\nÉ a mesma pessoa? OK para juntar em uma linha só.")) return;
                     if (emp.venda > outro.venda) {
