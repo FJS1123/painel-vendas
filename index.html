@@ -452,6 +452,54 @@
         data.splice(data.indexOf(emp), 1);
     }
 
+    function mergeDuplicates() {
+        let juntados = 0;
+        data.slice().sort((a, b) => a.name.length - b.name.length).forEach(emp => {
+            if (!data.includes(emp) || !normName(emp.name).includes(' ')) return; // ignora "NOVO", "SEM NOME" etc.
+            if (emp.name === 'SEM NOME') return;
+            let outro = data.find(e => e !== emp && normName(e.name) === normName(emp.name));
+            if (!outro) {
+                const full = fullNameOf(emp.name, data.map(e => e.name));
+                if (full) outro = data.find(e => e.name === full);
+            }
+            if (!outro) return;
+            mergeEmp(emp, outro);
+            juntados++;
+        });
+        return juntados;
+    }
+
+    // Quantas letras precisam mudar para um texto virar o outro
+    function letterDistance(a, b) {
+        let linha = Array.from({ length: b.length + 1 }, (_, j) => j);
+        for (let i = 1; i <= a.length; i++) {
+            const nova = [i];
+            for (let j = 1; j <= b.length; j++) {
+                nova[j] = Math.min(linha[j] + 1, nova[j - 1] + 1, linha[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+            }
+            linha = nova;
+        }
+        return linha[b.length];
+    }
+
+    // Parece a mesma pessoa, mas sem certeza: o painel pergunta antes de juntar
+    function maybeSamePerson(a, b) {
+        if (samePerson(a, b)) return true;
+        const palavras = n => normName(n).replace(/\./g, ' ').split(' ')
+            .filter(p => p && !['DA', 'DE', 'DO', 'DAS', 'DOS', 'E'].includes(p));
+        const [curto, longo] = [palavras(a), palavras(b)].sort((x, y) => x.length - y.length);
+        if (!curto.length) return false;
+        // escrito um pouco diferente (ex.: EMILLY / EMILY)
+        if (curto.length === longo.length && curto.length > 1 && letterDistance(curto.join(' '), longo.join(' ')) <= 2) return true;
+        // primeiro nome igual (ou quase) e os demais aparecem na mesma ordem, inteiros ou abreviados
+        if (letterDistance(curto[0], longo[0]) > 1) return false;
+        let pos = 1;
+        return curto.slice(1).every(p => {
+            while (pos < longo.length && !longo[pos].startsWith(p)) pos++;
+            return pos++ < longo.length;
+        });
+    }
+
     function cleanTitle(t) {
         return String(t || "").replace(/^\s*METAS\s*-?\s*/i, "").trim();
     }
@@ -506,13 +554,8 @@
             storeMetaManual = val.metaLoja !== undefined ? parseMoney(val.metaLoja) : DEFAULT_META_LOJA;
             panelTitle = cleanTitle(val.titulo) || DEFAULT_TITLE;
 
-            // Correção da Emily duplicada (nome cortado pelo sistema)
-            const curta = data.find(e => normName(e.name) === 'EMILY VITORIA BORBA');
-            const completa = data.find(e => normName(e.name) === 'EMILY VITORIA BORBA DOS REIS');
-            if (curta && completa) {
-                mergeEmp(curta, completa);
-                saveToFirebase();
-            }
+            // Junta sozinho os repetidos certos (nome igual ou cortado no final), de qualquer colaborador
+            if (mergeDuplicates()) saveToFirebase();
         } else {
             // Banco totalmente vazio (primeiro acesso): carrega os dados iniciais
             data = defaultData.map(normalizeEmp);
@@ -772,6 +815,25 @@
                         if (imp.displayName.length > emp.name.length) emp.name = imp.displayName;
                         matchedKeys.add(key);
                         updatedCount++;
+                    }
+                });
+
+                // Nomes parecidos (abreviado, sem nome do meio, escrito diferente): pergunta um a um
+                const atualizados = new Set(data.filter(e => matchedKeys.has(normName(e.name))));
+                importedMap.forEach((imp, key) => {
+                    if (matchedKeys.has(key)) return;
+                    const candidatos = data.filter(e => !atualizados.has(e) && maybeSamePerson(e.name, key));
+                    for (const emp of candidatos) {
+                        if (!confirm("É a mesma pessoa?\n\nNa planilha: " + imp.displayName + "\nNo painel: " + emp.name +
+                                     "\n\nOK = sim, atualizar\nCancelar = não")) continue;
+                        emp.venda = imp.venda;
+                        emp.clientes = imp.clientes;
+                        emp.desconto = imp.desconto;
+                        emp.ticket = imp.ticket;
+                        atualizados.add(emp);
+                        matchedKeys.add(key);
+                        updatedCount++;
+                        break;
                     }
                 });
 
