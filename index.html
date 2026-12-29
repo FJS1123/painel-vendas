@@ -357,6 +357,7 @@
     let isEditMode = false;   // Começa em modo fixo para visualização limpa e exportação perfeita
     let pendingRender = false;
     let firebaseLoaded = false;
+    let firebaseError = false;
 
     const defaultData = [
         { name: "AMANDA MOREIRA DORNELES", status: "Ativo", meta: 50000, venda: 24364, clientes: 478, desconto: 2.56, ticket: 51 },
@@ -567,12 +568,15 @@
         safeRender();
     }, (err) => {
         console.error("Erro ao ler o Firebase:", err);
-        setStatusMsg("⚠️ Não foi possível ler os dados (verifique a conexão e as regras do banco).");
+        firebaseError = true;
+        setStatusMsg(err && err.code === 'PERMISSION_DENIED'
+            ? "⚠️ O banco de dados recusou o acesso: as regras do Firebase provavelmente expiraram. Não é problema de internet."
+            : "⚠️ Não foi possível ler os dados (verifique a conexão e as regras do banco).");
     });
 
     // Aviso caso a conexão demore demais
     setTimeout(() => {
-        if (!firebaseLoaded) setStatusMsg("⚠️ Sem conexão com o banco de dados. Verifique a internet.");
+        if (!firebaseLoaded && !firebaseError) setStatusMsg("⚠️ Sem conexão com o banco de dados. Verifique a internet.");
     }, 8000);
 
     function sortData() {
