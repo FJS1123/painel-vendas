@@ -254,6 +254,7 @@
             </label>
             <button class="edit-only" onclick="addRow()">+ Adicionar</button>
             <!-- Botão para limpar toda a tabela para um novo mês -->
+            <button class="btn-danger edit-only" onclick="newMonth()">🗓️ Novo Mês (zerar dados)</button>
             <button class="btn-danger edit-only" onclick="clearTable()">🗑️ Limpar Tabela</button>
             <button class="btn-success" onclick="exportPDF()">Exportar PDF</button>
             <button class="btn-danger" onclick="exportJPG()">Exportar JPG</button>
@@ -643,6 +644,25 @@
     /* ==========================================
        LIMPAR TABELA (NOVO MÊS)
        ========================================== */
+    // Novo mês: mantém só os funcionários (nome e status) e zera todos os valores, inclusive as metas
+    function newMonth() {
+        if (data.length === 0) {
+            alert("Não há funcionários na tabela.");
+            return;
+        }
+        if (confirm("Iniciar um novo mês?\n\nFica só a lista de funcionários (nome e status).\nSerão ZERADAS: metas, vendas, clientes, desconto e ticket, e também a meta da loja.\n\nEsta ação vale para todos que usam o painel e não pode ser desfeita.")) {
+            data.forEach(emp => {
+                emp.meta = 0;
+                emp.venda = 0;
+                emp.clientes = 0;
+                emp.desconto = 0;
+                emp.ticket = 0;
+            });
+            storeMetaManual = 0;
+            saveToFirebase();
+        }
+    }
+
     function clearTable() {
         if (confirm("Tem certeza de que deseja limpar toda a tabela e zerar as metas para iniciar um novo mês?\n\nEsta ação apaga os dados para todos que usam o painel.")) {
             data = [];
